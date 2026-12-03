@@ -53,3 +53,13 @@ cd C:\ruta\a\vg-web-inteligenciadeportiva
 10. [Verificación](docs/10-verificacion.md)
 11. [Solución de problemas](docs/11-troubleshooting.md)
 12. [Estado del equipo](docs/12-estado-equipo.md)
+13. [Configuración final del .env (con AWS temporal)](docs/13-env-final.md)
+
+## Plantillas de entorno
+
+En la carpeta [`env/`](env/) están los archivos listos para copiar:
+
+| Plantilla | Copiar como |
+|---|---|
+| `env/vg-jobs.env.example` | `vg-jobs-inteligenciadeportiva\.env` |
+| `env/vg-web.env.example` | `vg-web-inteligenciadeportiva\.env` |
