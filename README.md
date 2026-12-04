@@ -1,4 +1,4 @@
-# Instrucciones — Jobs Spark + Oracle XE + Backend + Web
+﻿# Instrucciones — Jobs Spark + Oracle XE + Backend + Web
 
 Guía con los **mismos scripts y estilo del profe**:
 
@@ -54,6 +54,8 @@ cd C:\ruta\a\vg-web-inteligenciadeportiva
 11. [Solución de problemas](docs/11-troubleshooting.md)
 12. [Estado del equipo](docs/12-estado-equipo.md)
 13. [Configuración final del .env (con AWS temporal)](docs/13-env-final.md)
+14. [Job de carga y lectura a Oracle (cómo funciona)](docs/14-job-carga-y-lectura.md)
+15. [Guía de defensa: carga, lectura, mi job y back↔front](docs/15-defensa-oral.md)
 
 ## Plantillas de entorno
 
@@ -63,3 +65,4 @@ En la carpeta [`env/`](env/) están los archivos listos para copiar:
 |---|---|
 | `env/vg-jobs.env.example` | `vg-jobs-inteligenciadeportiva\.env` |
 | `env/vg-web.env.example` | `vg-web-inteligenciadeportiva\.env` |
+
