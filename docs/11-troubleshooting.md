@@ -14,10 +14,12 @@
 | `Puerto 8080 ocupado` | Otro backend corriendo | `netstat -ano | findstr 8080` y cierra el proceso |
 | `Puerto 5173 ocupado` | Otra instancia de Vite | Cierra la anterior o `npm run dev -- --port 5174` |
 | Web muestra datos de ejemplo | Falta `.env` / backend apagado | Crea `.env` con `VITE_API_BASE_URL` y arranca el backend |
-| Swagger "se congela" con participación | Respuesta de ~10 MB | No uses "Try it out"; prueba con `Invoke-RestMethod` o la web |
+| Swagger "se congela" con participación | El listado completo devuelve ~10 MB | Usa `/api/participacion/pagina?page=0&size=25` o la web; evita "Try it out" con el listado completo |
+| `script.ps1` falla con "La longitud de la cadena no puede ser cero" | Línea del `.env` con `=` y sin nombre (decorativa) | Coméntala con `#` o bórrala; toda línea no comentada debe ser `NOMBRE=valor` |
+| Participación tarda minutos / `Connection is not available` | Se pedía el listado completo (35k filas) y las cancelaciones rompían el pool | La web usa `/resumen` y `/pagina`; verifica `defaultRowPrefetch=1000`, `ReadTimeout` y `keepalive-time` |
 | `no main manifest attribute` al ejecutar un jar | Ese módulo no define `job.main-class` | Usa el script del módulo o `java -cp` con la clase principal |
 | Los scripts `run-*.ps1` piden compilar | JAR ausente | `.\\mvnw.cmd -pl <módulo> -am verify` |
-| `.env` con credenciales en git status | El archivo es local con secretos | No lo commitees; mantén tu versión local |
+| `.env` aparece en `git status` | Alguien lo trackeó por error | `git rm --cached .env`; debe quedar en `.gitignore` |
 | `docker cp` falla con ruta | Espacio en la ruta | Usa comillas: `"$env:TEMP\\archivo.sql"` |
 | Script bloqueado por ExecutionPolicy | Política de PowerShell | `powershell -ExecutionPolicy Bypass -File .\\scripts\\run-all.ps1` |
 

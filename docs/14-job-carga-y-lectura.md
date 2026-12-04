@@ -61,7 +61,7 @@ java -jar job-carga-oracle.jar <carpeta-de-la-ejecución> <carpeta-de-salida>
 
 | JobType | Tablas |
 |---|---|
-| `PARTICIPACION_DEPORTIVA` | `SP_PARTICIPACION`, `SP_DISCIPLINAS_COMPARADAS`, `SP_PARTICIPACION_POR_PERIODO`, `SP_PARTICIPACION_POR_UBICACION` |
+| `PARTICIPACION_DEPORTIVA` | `SP_PARTICIPACION`, `SP_DISCIPLINAS_COMPARADAS`, `SP_PARTICIPACION_POR_PERIODO`, `SP_PARTICIPACION_POR_UBICACION`, `SP_CONDICION_ATLETAS` |
 | `ANALISIS_DISCIPLINA` | `DA_PARTICIPACION`, `DA_DISCIPLINAS_RESUMEN`, `DA_ATLETAS_RESUMEN`, `DA_COMPETENCIAS_RESUMEN` |
 | `RENDIMIENTO_ATLETA` | `AP_RENDIMIENTO`, `AP_ATLETAS_RESUMEN`, `AP_TOP_ATLETAS`, ... |
 | `CLASIFICACION_COMPETENCIA` | `CC_RANKING_COMPETENCIA`, `CC_COMPETENCIAS_RESUMEN`, `CC_PODIO_COMPETENCIA`, `CC_DASHBOARD` |
@@ -139,8 +139,10 @@ Job de análisis (Spark)
         └─ job-carga-oracle ──MERGE──▶ Oracle 21 XE (tablas SP_/DA_/AP_/CC_)
                                           └─ job-lectura-oracle ──▶ CSV + Parquet (verificación)
 Backend (Spring Boot 8080)
-   └─ JdbcTemplate ──SELECT──▶ Oracle (mismas tablas)
-        └─ REST /api/participacion  ──JSON──▶ Frontend (React 5173)
+   ├─ GET /api/participacion/resumen  → GROUP BY en Oracle → KPIs y gráficos (KB)
+   ├─ GET /api/participacion/pagina   → OFFSET/FETCH → 25 filas + total
+   └─ GET /api/participacion          → lista completa (compatibilidad)
+        └─ JSON ──▶ Frontend (React 5173)
 ```
 
 Puntos que el evaluador suele valorar:
@@ -149,3 +151,107 @@ Puntos que el evaluador suele valorar:
 - **Configuración por entorno** (sin credenciales en el código).
 - **Evidencia**: `result.json` de cada job + tabla `CARGAS` + comparación de conteos.
 - **Oracle 21 XE** en Docker (puerto 1521, PDB `XEPDB1`) o VPS con el mismo JDBC.
+
+---
+
+## 14.4 Del backend a la web: resumen + paginación (rendimiento)
+
+### El problema
+
+`SP_PARTICIPACION` es una tabla de **detalle**: una fila por atleta · competencia · periodo.
+En la corrida real son **35.432 filas** (~10 MB serializadas a JSON).
+
+Cargar todo en cada visita tenía dos consecuencias:
+
+1. **Lentitud extrema contra el Oracle cloud**: el driver JDBC trae 10 filas por defecto
+   (`defaultRowPrefetch=10`), así que 35.432 filas = **3.543 viajes de red**. La petición
+   tardaba minutos.
+2. **Conexiones rotas**: si el navegador cancelaba la petición (refresh, cambio de pantalla),
+   Reactor interrumpía la lectura del socket (`Socket read interrupted`), Hikari marcaba la
+   conexión como rota y, con varias cancelaciones, el pool quedaba agotado
+   (`Connection is not available`). Eso tumbaba también las demás pantallas.
+
+### Solución en dos capas
+
+**Capa 1 — configuración JDBC/Hikari** (`backend-api/src/main/resources/application.yaml`):
+
+```yaml
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      keepalive-time: 60000        # mantiene viva una conexión ociosa
+      max-lifetime: 1800000        # recicla conexiones viejas
+      validation-timeout: 5000
+      data-source-properties:
+        oracle.jdbc.defaultRowPrefetch: 1000   # 3.543 viajes → ~36
+        oracle.jdbc.ReadTimeout: 120000        # corta lecturas colgadas
+        oracle.net.CONNECT_TIMEOUT: 10000
+```
+
+Además, cada consulta de detalle fija `statement.setFetchSize(1000)`.
+
+**Capa 2 — API con resumen y páginas** (sin romper el endpoint anterior):
+
+| Endpoint | Qué hace | Tamaño de respuesta |
+|---|---|---|
+| `GET /api/participacion/resumen` | `COUNT`, `AVG`, `COUNT DISTINCT` y `GROUP BY` por disciplina/periodo **en Oracle** | KB |
+| `GET /api/participacion/pagina?page=&size=&disciplina=&periodo=&condicion=&q=` | `WHERE` con parámetros + `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` | 25 filas |
+| `GET /api/participacion` | Lista completa (compatibilidad con Swagger/evaluador) | ~10 MB |
+
+Respuesta de `/resumen` (ejemplo real):
+
+```json
+{
+  "total": 35432,
+  "avgScore": 71.12,
+  "countries": 806,
+  "elite": 33187,
+  "regular": 1593,
+  "inRisk": 652,
+  "byDiscipline": [{ "disciplina": "ATLETISMO", "total": 2993 }],
+  "byPeriod":     [{ "periodo": "2024", "total": 4426 }]
+}
+```
+
+Respuesta de `/pagina`:
+
+```json
+{ "items": [ ... 25 filas ... ], "total": 35432, "page": 0, "size": 25, "totalPages": 1418 }
+```
+
+Detalles de implementación:
+
+- **Filtros con binds** (nunca concatenando valores): `UPPER(DISCIPLINE) = ?`, `PERIOD = ?`,
+  `CONDITION = ?`, y `LOWER(NVL(GIVEN_NAMES,'') || ' ' || NVL(SURNAMES,'')) LIKE ?`.
+- El **total** se calcula con un `COUNT(*)` con los mismos filtros, para que la paginación
+  sepa cuántas páginas hay.
+- `page` empieza en 0; `size` se limita entre 1 y 200 (default 25).
+- Si la tabla todavía no existe, el repositorio devuelve ceros/lista vacía (la vista no rompe).
+
+### La web
+
+`useParticipation` pide el **resumen una sola vez** y una **página** cada vez que cambian
+los filtros o la página. La búsqueda tiene un *debounce* de 350 ms para no lanzar una
+petición por tecla. `ParticipationTable` muestra 25 filas y usa el componente compartido
+`Pagination` ("Página 1 de 1418").
+
+### Resultados medidos (Oracle cloud, datos reales)
+
+| Prueba | Antes | Ahora |
+|---|---|---|
+| `GET /api/participacion` (completo) | > 5 min / timeout | **13 s** |
+| `GET /api/participacion/resumen` | — | **6 s** (primera llamada) |
+| `GET /api/participacion/pagina` | — | **1 s** |
+| Primera carga de la pantalla | quedaba vacía | **~7 s** |
+| Cambiar filtro o página | — | **~1 s** |
+| Filtro `ATLETISMO` | — | **2.993** filas |
+| Búsqueda `diego` | — | **719** filas |
+| `ELITE` + periodo `2024` | — | **4.426** filas |
+
+### Respuesta corta para la defensa
+
+> "No mando 35.000 filas al navegador. Oracle calcula los agregados con `GROUP BY` y el
+> backend devuelve solo 25 filas por página con `OFFSET/FETCH`. El endpoint completo sigue
+> existiendo por compatibilidad, pero la web ya no lo usa."

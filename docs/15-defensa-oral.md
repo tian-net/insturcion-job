@@ -29,11 +29,19 @@ Acompaña a [`14-job-carga-y-lectura.md`](14-job-carga-y-lectura.md).
 
 4. **Mostrar backend + frontend**:
    ```powershell
-   .\scripts\start-backend.ps1        # 8080
+   .\script.ps1
+   java -jar backend-api\target\backend-api-2.0.0.jar   # 8080, dejar abierto
    # otra terminal, repo web:
-   .\start-frontend.ps1               # 5173
+   .\start-frontend.ps1                                 # 5173
    ```
-   Abrir **Participación** y mostrar KPIs/tabla reales. Mostrar el endpoint en Swagger.
+   > `scripts\start-backend.ps1` ahora llama a `start.ps1 -SkipBuild`, así que
+   > **re-ejecuta todos los jobs** antes de arrancar el backend. Para la demo usa
+   > el `java -jar` directo si ya cargaste los datos.
+   Abrir **Participación** y mostrar:
+   - KPIs y gráficos reales (vienen de `/api/participacion/resumen`).
+   - La tabla con **"Mostrando 25 de 35.432"** y **"Página 1 de 1418"**.
+   - Cambiar de página y filtrar por disciplina (`ATLETISMO` → 2.993).
+   - En Swagger: `/api/participacion/resumen` y `/api/participacion/pagina`.
 
 ---
 
@@ -110,18 +118,22 @@ Acompaña a [`14-job-carga-y-lectura.md`](14-job-carga-y-lectura.md).
 ## E · Conexión backend ↔ frontend (lo que más preguntan)
 
 **Explicación de 30 segundos:**
-> "El frontend nunca habla con Oracle. Llama al backend por HTTP: `GET /api/participacion`.
-> El backend es Spring Boot (WebFlux); el controlador delega en un servicio que ejecuta
-> en un hilo de bloqueo (`boundedElastic`) y este llama al repositorio con `JdbcTemplate`,
-> que hace el `SELECT` en Oracle. El resultado se devuelve como JSON y el frontend lo
-> pinta en la vista Participación."
+> "El frontend nunca habla con Oracle. Llama al backend por HTTP. Para los KPIs y gráficos
+> usa `GET /api/participacion/resumen`: Oracle hace el `GROUP BY` y devuelve kilobytes.
+> Para la tabla usa `GET /api/participacion/pagina`: el backend filtra y pagina en Oracle
+> con `OFFSET/FETCH` y devuelve 25 filas más el total. El endpoint antiguo
+> `GET /api/participacion` sigue existiendo por compatibilidad, pero la web ya no descarga
+> las 35.000 filas."
 
 **Cadena completa:**
 ```
 Oracle (SP_PARTICIPACION)
-   ▲ JdbcTemplate + SQL (SqlQueries.PARTICIPACION_LIST)
+   ▲ JdbcTemplate + SQL (SqlQueries)
 OracleDashboardRepository  →  DashboardService (Mono)  →  ParticipacionRest (@RestController)
-   │ HTTP JSON (http://localhost:8080/api/participacion)
+   ├─ GET /api/participacion/resumen  → GROUP BY en Oracle → KPIs y gráficos (KB)
+   ├─ GET /api/participacion/pagina   → filtros + OFFSET/FETCH → 25 filas + total
+   └─ GET /api/participacion          → lista completa (solo compatibilidad)
+        │ HTTP JSON (http://localhost:8080)
 React: fetch → hook useParticipation → ParticipationPage (KPIs + tabla + filtros + gráficos)
 ```
 
@@ -129,15 +141,19 @@ React: fetch → hook useParticipation → ParticipationPage (KPIs + tabla + fil
 
 | Pregunta | Respuesta |
 |---|---|
+| ¿Qué endpoints usa tu pantalla? | `GET /api/participacion/resumen` (KPIs/gráficos) y `GET /api/participacion/pagina` (tabla). El `GET /api/participacion` completo queda para Swagger/compatibilidad. |
+| ¿Por qué no devuelves todo de una vez? | `SP_PARTICIPACION` tiene 35.432 filas (~10 MB). Descargarlas tardaba minutos y saturaba el pool; ahora Oracle agrega y pagina, y el navegador recibe solo lo que muestra. |
+| ¿Cómo paginas? | `COUNT(*)` con los filtros para el total + `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` para la página. `page` empieza en 0 y `size` por defecto es 25 (máximo 200). |
+| ¿Cómo funcionan los filtros? | Se envían como query params (`disciplina`, `periodo`, `condicion`, `q`) y se aplican en el `WHERE` de Oracle con `PreparedStatement` (binds, sin concatenar SQL). |
+| ¿Cómo buscas por nombre? | `LOWER(NVL(GIVEN_NAMES,'') || ' ' || NVL(SURNAMES,'')) LIKE ?` o por `COMPETITION_ID`; el frontend espera 350 ms antes de consultar (debounce). |
+| ¿Qué devuelve `/resumen`? | `total, avgScore, countries, elite, regular, inRisk, byDiscipline, byPeriod`. Todo calculado con `COUNT/AVG/COUNT DISTINCT/GROUP BY` en Oracle. |
+| ¿Qué devuelve `/pagina`? | `{ items: [25 filas], total, page, size, totalPages }` con claves en minúsculas (`atleta_id, atleta, competencia_id, disciplina, pais, periodo, posicion, puntaje, condicion`). |
+| ¿Cómo se actualiza la vista? | El botón "Actualizar" recarga el resumen y la página actual; cambiar filtros o página dispara una nueva consulta paginada. |
+| ¿Qué pasa si no hay datos o falta la tabla? | El repositorio devuelve ceros/lista vacía (`queryOrEmpty`); la vista muestra su estado vacío sin romperse. |
 | ¿Cómo se configura la URL del backend? | `VITE_API_BASE_URL` en el `.env` del frontend (o el proxy de Vite `/api` → 8080). Sin ella, la web usa datos simulados. |
 | ¿Por qué no lee la web directo de Oracle? | Seguridad: el navegador no debe tener credenciales de BD; además el backend centraliza reglas, CORS y formato. |
-| ¿Qué endpoint usa tu pantalla? | `GET /api/participacion` → `SELECT ... FROM SP_PARTICIPACION`. |
-| ¿Qué devuelve? | JSON (lista) con claves en minúsculas: `atleta_id, atleta, competencia_id, disciplina, pais, periodo, posicion, puntaje, condicion`. |
-| ¿Cómo maneja errores? | `request()` valida HTTP y content-type; los errores llegan al `AsyncView/Notice`; si el backend está caído, mensaje claro. |
-| ¿Cómo se actualiza la vista? | El hook `useParticipation` carga con `useAsync` y expone KPIs/filtros; se puede refrescar con el botón "Actualizar". |
-| ¿Cómo pruebas la conexión? | `Invoke-RestMethod http://localhost:8080/api/participacion`, Swagger (`/swagger-ui.html`) y la pantalla en `http://localhost:5173`. |
-| ¿Qué pasa si no hay datos? | El endpoint devuelve `[]`; la vista muestra su estado vacío (y en Disciplinas hay un fallback CSV local, solo para esa pantalla). |
-| ¿CORS? | Configurado en el backend (`CorsConfig`) para el origen de desarrollo. |
+| ¿CORS? | Configurado en `CorsConfig` para `http://localhost:5173` y `http://127.0.0.1:5173`. |
+| ¿Cómo pruebas la conexión? | `Invoke-RestMethod http://localhost:8080/api/participacion/pagina?page=0&size=5`, Swagger (`/swagger-ui.html`) y la pantalla en `http://localhost:5173`. |
 
 ---
 
@@ -148,15 +164,51 @@ React: fetch → hook useParticipation → ParticipationPage (KPIs + tabla + fil
 | ¿Dónde están las credenciales? | Solo en el `.env` local / variables de entorno; el repo versiona plantillas sin secretos. |
 | ¿Qué pasa si Oracle está caído? | El backend responde vacío/error controlado (no rompe la app); los jobs fallan con mensaje claro. |
 | ¿Cómo demuestras trazabilidad? | `run.json` (runId), `events.jsonl` (una línea por etapa), `result.json`, `quality.json`, `CARGAS`. |
-| ¿Cómo replicas todo? | `.\scripts\run-participacion.ps1` → `job-carga-oracle` → `.\scripts\start-backend.ps1` → `.\start-frontend.ps1`. |
+| ¿Cómo replicas todo? | `.\scripts\run-participacion.ps1` → `job-carga-oracle` → `.\script.ps1` + `java -jar backend-api\target\backend-api-2.0.0.jar` → `.\start-frontend.ps1`. |
 | ¿Por qué Oracle 21 XE en Docker? | Entorno reproducible, mismo motor que el VPS, puerto 1521, PDB `XEPDB1`. |
-| ¿Qué mejorarías? | Paginación del endpoint (hoy devuelve ~35k filas), pruebas e2e del flujo Oracle→UI, alertas de calidad. |
+| ¿Qué mejorarías? | Ya están el resumen y la paginación. Siguiente: cachear/materializar el resumen (hoy tarda ~6 s la primera vez), ordenamiento en el servidor, pruebas e2e del flujo Oracle→UI y alertas de calidad. |
 
 ---
 
-## G · Frases clave (por si piden un resumen)
+## G · Rendimiento: la historia de las 35.432 filas (si preguntan por lentitud)
+
+**Síntoma:** la pantalla de Participación quedaba vacía y el backend registraba
+`Socket read interrupted` y luego `Connection is not available`.
+
+**Causa 1 — driver JDBC:** Oracle trae 10 filas por defecto (`defaultRowPrefetch=10`).
+Para 35.432 filas son **3.543 viajes de red** al Oracle cloud → minutos de espera.
+
+**Causa 2 — pool de conexiones:** si el navegador cancelaba la petición (refresh o cambio
+de pantalla), Reactor interrumpía la lectura del socket, Hikari marcaba la conexión como
+rota y el pool (5 conexiones) quedaba agotado. Por eso también fallaban Competencias y
+Disciplinas.
+
+**Fix aplicado:**
+
+1. **JDBC/Hikari**: `defaultRowPrefetch=1000` + `fetchSize=1000` por consulta,
+   `ReadTimeout=120s`, `CONNECT_TIMEOUT=10s`, `keepalive-time=60s`, `max-lifetime=30min`.
+2. **API paginada**: `/resumen` (GROUP BY en Oracle) y `/pagina` (`OFFSET/FETCH`),
+   con la web pidiendo 25 filas. El endpoint completo quedó por compatibilidad.
+
+**Números para citar:**
+
+| Prueba | Antes | Ahora |
+|---|---|---|
+| Lista completa | > 5 min / timeout | 13 s |
+| Resumen (primera vez) | — | 6 s |
+| Una página de 25 | — | 1 s |
+| Primera carga de la pantalla | vacía | ~7 s |
+| Cambiar página o filtro | — | ~1 s |
+
+**Frase de cierre:**
+> "El problema no era el volumen de datos, sino **dónde** se procesaban: ahora Oracle
+> agrega y pagina, y el navegador solo recibe las 25 filas que muestra."
+
+---
+
+## H · Frases clave (por si piden un resumen)
 
 - **Carga**: "Gold Parquet → detección de jobType → tablas automáticas → MERGE idempotente → auditoría CARGAS."
 - **Lectura**: "Oracle → `spark.read().jdbc` → limpieza de tipos → CSV + Parquet para verificación."
 - **Mi job**: "6 fuentes reales → 7 etapas → 6 tablas Gold → 35.432 participaciones con calidad medida."
-- **Back↔Front**: "React llama a `/api/participacion`; Spring Boot consulta Oracle con JdbcTemplate y devuelve JSON; la vista lo pinta. El navegador nunca toca la BD."
+- **Back↔Front**: "React pide `/resumen` para KPIs y `/pagina` para la tabla; Spring Boot consulta Oracle con JdbcTemplate y devuelve JSON. El navegador nunca toca la BD ni descarga las 35.000 filas."

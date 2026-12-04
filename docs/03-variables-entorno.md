@@ -26,7 +26,10 @@ AWS_SESSION_TOKEN=
 ```
 
 > `.env` contiene credenciales: **nunca** se commitea con valores reales.
-> En este repo está versionado como plantilla vacía; tus credenciales van solo en tu copia local.
+> El repo trae `.env.example` como plantilla; el `.env` real está en `.gitignore`.
+>
+> ⚠️ Toda línea no comentada debe ser `NOMBRE=valor`. Una línea decorativa con `=`
+> sin nombre hace que `script.ps1` falle con "La longitud de la cadena no puede ser cero".
 
 ## 3.2 Cargarlo en la sesión (el script del profe)
 

@@ -47,13 +47,16 @@ AWS_SESSION_TOKEN=<pegar>
 
 ### Al clonar el proyecto por primera vez
 
-1. El `.env` **ya viene versionado** con `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ORACLE_JDBC_*` (Oracle remoto del curso).
-2. Solo tienes que **pegar tus credenciales AWS temporales** (y, si quieres, tu bucket y prefijo).
-3. Si editas el `.env` con datos personales, protégelo para no commitearlo:
+1. El `.env` **ya no se versiona**: `develop` lo eliminó del repo y lo agregó a `.gitignore`.
+   Cópialo de [`env/vg-jobs.env.example`](../env/vg-jobs.env.example) (o de `.env.example`)
+   y completa los valores.
+2. Pega tus credenciales AWS (temporales) y, si quieres, tu bucket y prefijo.
+3. Como el archivo está ignorado por git, tus credenciales quedan **solo en tu copia local**;
+   ya no necesitas `git update-index --skip-worktree`.
 
-```powershell
-git update-index --skip-worktree .env
-```
+> ⚠️ Toda línea del `.env` que no sea un comentario debe tener la forma `NOMBRE=valor`.
+> Si una línea decorativa contiene `=` sin nombre (p. ej. ` ==========`), `script.ps1`
+> falla con **"La longitud de la cadena no puede ser cero"**. Coméntala con `#`.
 
 4. Carga las variables y verifica:
 
@@ -110,10 +113,10 @@ escribe en Oracle. S3 es evidencia adicional.
 
 ## 13.4 Seguridad (criterio de secretos)
 
-- El `.env` versionado no debe llevar credenciales reales de AWS.
-- Si pones tus credenciales, usa `git update-index --skip-worktree .env`.
-- El `.env` del repo web está en `.gitignore`.
-- Nunca ejecutes `git add .env` con valores reales.
+- El `.env` del repo de jobs está **ignorado** por git (`.gitignore`) y ya no se versiona.
+- El `.env` del repo web también está en `.gitignore`.
+- Nunca ejecutes `git add -f .env` con valores reales.
+- Usa credenciales AWS temporales y rótalas; no compartas tu `.env`.
 
 ---
 
