@@ -1,47 +1,71 @@
-# 13 · Configuración final del `.env` (incluye AWS temporal)
+# 13 · Configuración final del `.env` (Oracle remoto + AWS temporal)
 
-Hay **dos** archivos `.env` (uno por proyecto). Las plantillas están en la carpeta [`env/`](../env) de este repo.
+Hay **dos** archivos `.env` (uno por proyecto). Las plantillas están en la carpeta [`env/`](../env).
 
 ---
 
 ## 13.1 Repo de jobs — `vg-jobs-inteligenciadeportiva\.env`
 
-```powershell
-Copy-Item env\vg-jobs.env.example C:\...\vg-jobs-inteligenciadeportiva\.env
-notepad C:\...\vg-jobs-inteligenciadeportiva\.env
-```
-
-Contenido recomendado para el final **sin S3** (rápido y sin depender de AWS):
+Configuración final (el curso trabaja ahora contra el **Oracle remoto**):
 
 ```dotenv
-DB_URL=jdbc:oracle:thin:@//localhost:1521/XEPDB1
-DB_USER=SYSTEM
-DB_PASSWORD=Oracle2026*
-S3_UPLOAD_ENABLED=false
-S3_BUCKET=
-S3_PREFIX=
+# Oracle remoto del curso
+DB_URL=jdbc:oracle:thin:@//169.58.212.179:1521/XEPDB1
+DB_USER=ASE242S5_T03
+DB_PASSWORD=<contraseña del curso>
+
+# Publicación directa de los jobs a Oracle
+ORACLE_JDBC_ENABLED=true
+ORACLE_JDBC_URL=jdbc:oracle:thin:@//169.58.212.179:1521/XEPDB1
+ORACLE_USER=ASE242S5_T03
+ORACLE_PASSWORD=<contraseña del curso>
+
+# Publicación a S3
+S3_UPLOAD_ENABLED=true
+S3_BUCKET=vg-bigdata-medallion-freddyqb-2026
+S3_PREFIX=freddy
 AWS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
-AWS_SESSION_TOKEN=
+AWS_ACCESS_KEY_ID=<pegar>
+AWS_SECRET_ACCESS_KEY=<pegar>
+AWS_SESSION_TOKEN=<pegar>
 ```
 
-Cargar en la sesión (script del profe):
+### Qué es necesario y qué no
+
+| Variable | ¿Necesaria? | Por qué |
+|---|---|---|
+| `DB_URL` / `DB_USER` / `DB_PASSWORD` | ✅ Sí | Backend y `job-carga-oracle` / `job-lectura-oracle` |
+| `ORACLE_JDBC_ENABLED` | Opcional (recomendado `true`) | Publicación directa de los jobs a Oracle |
+| `ORACLE_JDBC_URL` / `ORACLE_USER` / `ORACLE_PASSWORD` | Si `ORACLE_JDBC_ENABLED=true` | Conexión JDBC de los jobs |
+| `ORACLE_TABLE_PREFIX` | ❌ No | Default: vacío |
+| `ORACLE_BATCH_SIZE` | ❌ No | Default: 500 |
+| `S3_UPLOAD_ENABLED` | Opcional | `false` si no quieres/publicas a S3 |
+| `S3_BUCKET` | Si `S3_UPLOAD_ENABLED=true` | Bucket destino |
+| `S3_PREFIX` | ❌ Opcional | Default: `vallegrande` |
+| `AWS_REGION` | Si `S3_UPLOAD_ENABLED=true` | Región del bucket |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | Si `S3_UPLOAD_ENABLED=true` | Credenciales temporales |
+
+### Al clonar el proyecto por primera vez
+
+1. El `.env` **ya viene versionado** con `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ORACLE_JDBC_*` (Oracle remoto del curso).
+2. Solo tienes que **pegar tus credenciales AWS temporales** (y, si quieres, tu bucket y prefijo).
+3. Si editas el `.env` con datos personales, protégelo para no commitearlo:
 
 ```powershell
-cd C:\...\vg-jobs-inteligenciadeportiva
-.\script.ps1
+git update-index --skip-worktree .env
 ```
 
-> `run-*.ps1`, `start.ps1` y `start-backend.ps1` leen estas variables (o definen las suyas: mantén las dos fuentes iguales).
+4. Carga las variables y verifica:
+
+```powershell
+.\script.ps1
+echo $env:DB_URL
+echo $env:S3_BUCKET
+```
 
 ---
 
 ## 13.2 Repo web — `vg-web-inteligenciadeportiva\.env`
-
-```powershell
-Copy-Item env\vg-web.env.example C:\...\vg-web-inteligenciadeportiva\.env
-```
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8080
@@ -49,64 +73,45 @@ VITE_PROXY_TARGET=http://localhost:8080
 VITE_SWAGGER_URL=http://localhost:8080/swagger-ui.html
 ```
 
-> **Sin `VITE_API_BASE_URL` la web muestra datos simulados.** Reinicia `npm run dev` tras cambiar el archivo.
+> **Sin `VITE_API_BASE_URL` la web usa datos simulados.** Reinicia `npm run dev` tras cambiar el archivo.
 
 ---
 
 ## 13.3 AWS con cuenta personal (credenciales temporales)
 
-En cuentas personales lo normal es usar **credenciales temporales**: incluyen
-`AWS_SESSION_TOKEN` y **caducan** (minutos u horas). Al caducar, los jobs fallan
-en la etapa EXPORT con `ExpiredToken` o `The security token included in the request is invalid`.
+Las credenciales temporales incluyen `AWS_SESSION_TOKEN` y **caducan**. Al caducar,
+la publicación S3 falla con `ExpiredToken` o `The security token included in the request is invalid`.
 
-### Opción A — sin S3 (recomendada para el final)
+### Obtenerlas
+
+| Método | Cómo |
+|---|---|
+| AWS CloudShell | `aws configure export-credentials --format env` |
+| IAM Identity Center (SSO) | `aws sso login` + `aws configure export-credentials --profile <perfil> --format env` |
+| AWS Academy / Vocareum | **AWS Details → Show** → copiar las 3 líneas |
+| STS | `aws sts get-session-token --duration-seconds 3600` |
+
+### Si caducaron y no quieres renovarlas ya
 
 ```dotenv
 S3_UPLOAD_ENABLED=false
 ```
 
-Los jobs publican solo en `runtime/jobs/<runId>/`. La web lee de Oracle, así que
-**no necesitas AWS** para demostrar la cadena completa.
-
-También puedes forzarlo por corrida:
+o por corrida:
 
 ```powershell
 .\scripts\run-participacion.ps1 -LocalOnly
 ```
 
-### Opción B — con S3 y credenciales temporales
-
-1. Obtén las credenciales temporales (según tu método):
-
-   | Método | Cómo obtenerlas |
-   |---|---|
-   | AWS CloudShell | `aws configure export-credentials --format env` → imprime `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` |
-   | IAM Identity Center (SSO) | `aws sso login` y luego `aws configure export-credentials --profile <perfil> --format env` |
-   | AWS Academy / Vocareum Learner Lab | Botón **AWS Details → Show** → copia las 3 líneas |
-   | STS manual | `aws sts get-session-token --duration-seconds 3600` (con MFA si aplica) |
-
-2. Pégalas en el `.env`:
-
-   ```dotenv
-   S3_UPLOAD_ENABLED=true
-   S3_BUCKET=tu-bucket
-   S3_PREFIX=tu-prefijo
-   AWS_REGION=us-east-1
-   AWS_ACCESS_KEY_ID=ASIA...
-   AWS_SECRET_ACCESS_KEY=...
-   AWS_SESSION_TOKEN=...
-   ```
-
-3. Vuelve a ejecutar `.\script.ps1` y corre el job.
-
-⚠️ Cuando caduquen, repite el paso 1 y actualiza el `.env`. **No las commitees nunca.**
+La cadena web **no depende de S3**: los jobs publican en `runtime/jobs` y la carga
+escribe en Oracle. S3 es evidencia adicional.
 
 ---
 
 ## 13.4 Seguridad (criterio de secretos)
 
-- El `.env` del repo de jobs está **versionado como plantilla vacía** (el revisor ve valores en blanco ✔).
-- Tus credenciales reales viven **solo en tu copia local**. En este equipo está protegido con `skip-worktree`.
+- El `.env` versionado no debe llevar credenciales reales de AWS.
+- Si pones tus credenciales, usa `git update-index --skip-worktree .env`.
 - El `.env` del repo web está en `.gitignore`.
 - Nunca ejecutes `git add .env` con valores reales.
 
@@ -116,9 +121,9 @@ También puedes forzarlo por corrida:
 
 | # | Comprobación | Comando |
 |---|---|---|
-| 1 | Contenedor Oracle arriba | `docker ps --filter "name=oracle-xe"` |
-| 2 | Variables cargadas | `.\script.ps1` y luego `echo $env:DB_URL` |
+| 1 | Oracle remoto accesible | `docker` no aplica; prueba el backend o `sqlplus` al host remoto |
+| 2 | Variables cargadas | `.\script.ps1` y `echo $env:DB_URL` |
 | 3 | Backend responde | `Invoke-RestMethod http://localhost:8080/api/jobs` |
-| 4 | Endpoint de tu pantalla | `(Invoke-RestMethod http://localhost:8080/api/participacion).Count` |
+| 4 | Endpoint de la pantalla | `(Invoke-RestMethod http://localhost:8080/api/participacion).Count` |
 | 5 | Web con datos reales | `http://localhost:5173` → Participación |
-| 6 | S3 (si aplica) | `echo $env:S3_UPLOAD_ENABLED` y revisar `result.json` de la corrida |
+| 6 | S3 (si aplica) | `echo $env:S3_UPLOAD_ENABLED` + revisar `result.json` de la corrida |
